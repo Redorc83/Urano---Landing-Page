@@ -49,7 +49,7 @@ export function useSwap(walletAddress: string | null, onSwapSuccess?: () => void
 
   const isETH = inputToken === 'ETH';
 
-  const fetchBalance = useCallback(async () => {
+  const fetchBalance = useCallback(async (retry = true) => {
     if (!window.ethereum || !walletAddress) {
       setState((s) => ({ ...s, balance: '' }));
       return;
@@ -65,7 +65,12 @@ export function useSwap(walletAddress: string | null, onSwapSuccess?: () => void
         setState((s) => ({ ...s, balance: formatUnits(bal, USDC_DECIMALS) }));
       }
     } catch {
-      setState((s) => ({ ...s, balance: '' }));
+      // Retry once after a delay — covers cases where MetaMask isn't ready right after page load
+      if (retry) {
+        setTimeout(() => void fetchBalance(false), 1200);
+      } else {
+        setState((s) => ({ ...s, balance: '' }));
+      }
     }
   }, [walletAddress, isETH]);
 
@@ -99,6 +104,18 @@ export function useSwap(walletAddress: string | null, onSwapSuccess?: () => void
     eth.on?.('chainChanged', handleChainChanged);
     return () => { eth.removeListener?.('chainChanged', handleChainChanged); };
   }, [checkChain, fetchBalance]);
+
+  // Refetch balance + chain when tab regains focus
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && walletAddress) {
+        void checkChain();
+        void fetchBalance();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [walletAddress, checkChain, fetchBalance]);
 
   // Re-fetch balance when token changes
   useEffect(() => {

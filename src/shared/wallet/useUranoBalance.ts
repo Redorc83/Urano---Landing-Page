@@ -21,7 +21,8 @@ export function useUranoBalance(address: string | null): { balanceInUsdc: number
     }
     let cancelled = false;
     setLoading(true);
-    void (async () => {
+
+    const fetchOnce = async (): Promise<boolean> => {
       try {
         const provider = new JsonRpcProvider(ARBITRUM_RPC);
         const token = new Contract(TOKEN_ADDRESS, ERC20_ABI, provider);
@@ -29,26 +30,47 @@ export function useUranoBalance(address: string | null): { balanceInUsdc: number
 
         if (raw === 0n) {
           if (!cancelled) setBalanceInUsdc(0);
-          return;
+          return true;
         }
 
-        // Convert URANO balance to USDC value via router
         const router = new Contract(V2_ROUTER_ADDRESS, ROUTER_ABI, provider);
         const path = [TOKEN_ADDRESS, USDC_ADDRESS];
         const amounts = await (router.getAmountsOut as (amountIn: bigint, path: string[]) => Promise<bigint[]>)(raw, path);
         const usdcValue = parseFloat(formatUnits(amounts[1]!, USDC_DECIMALS));
 
         if (!cancelled) setBalanceInUsdc(usdcValue);
+        return true;
       } catch {
-        if (!cancelled) setBalanceInUsdc(0);
-      } finally {
-        if (!cancelled) setLoading(false);
+        return false;
       }
+    };
+
+    void (async () => {
+      const ok = await fetchOnce();
+      // Retry once after a delay if the first attempt failed (e.g. RPC hiccup on page load)
+      if (!ok && !cancelled) {
+        await new Promise((r) => setTimeout(r, 1200));
+        if (!cancelled) {
+          const retryOk = await fetchOnce();
+          if (!retryOk && !cancelled) setBalanceInUsdc(0);
+        }
+      }
+      if (!cancelled) setLoading(false);
     })();
+
     return () => {
       cancelled = true;
     };
   }, [address, trigger]);
+
+  // Refetch when tab regains focus (handles stale balance after background switches)
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && address) refetch();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [address, refetch]);
 
   return { balanceInUsdc, loading, refetch };
 }

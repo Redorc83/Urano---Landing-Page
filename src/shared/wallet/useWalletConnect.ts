@@ -34,10 +34,11 @@ function useWalletState(): WalletContextValue {
     let cancelled = false;
 
     const restoreSession = () => {
-      const stored = localStorage.getItem('wallet_address');
-      // Optimistically restore — keeps the UI connected across refreshes
-      if (stored) setAddress(stored);
-      if (!window.ethereum) return;
+      if (!window.ethereum) {
+        // No wallet provider — clear any stale stored address
+        localStorage.removeItem('wallet_address');
+        return;
+      }
 
       const provider = new BrowserProvider(window.ethereum);
       provider.send('eth_accounts', []).then((accounts) => {
@@ -46,13 +47,17 @@ function useWalletState(): WalletContextValue {
         if (accs.length > 0 && accs[0]) {
           setAddress(accs[0]);
           localStorage.setItem('wallet_address', accs[0]);
-        } else if (stored) {
-          // Permissions revoked — clear stored session
+        } else {
+          // Permissions revoked or disconnected — clear stored session
           setAddress(null);
           localStorage.removeItem('wallet_address');
         }
       }).catch(() => {
-        // Swallow — keep optimistic value
+        // Provider failed — clear to avoid stale state
+        if (!cancelled) {
+          setAddress(null);
+          localStorage.removeItem('wallet_address');
+        }
       });
     };
 
@@ -99,8 +104,52 @@ function useWalletState(): WalletContextValue {
       }
     };
 
+    const handleDisconnect = () => {
+      setAddress(null);
+      localStorage.removeItem('wallet_address');
+    };
+
     eth.on?.('accountsChanged', handleAccountsChanged);
-    return () => { eth.removeListener?.('accountsChanged', handleAccountsChanged); };
+    eth.on?.('disconnect', handleDisconnect);
+    return () => {
+      eth.removeListener?.('accountsChanged', handleAccountsChanged);
+      eth.removeListener?.('disconnect', handleDisconnect);
+    };
+  }, [isWalletAvailable]);
+
+  // Periodically re-validate wallet state while the tab is visible.
+  // Catches disconnects/switches that MetaMask doesn't reliably emit events for.
+  useEffect(() => {
+    if (!isWalletAvailable || !window.ethereum) return;
+
+    const revalidate = () => {
+      if (document.visibilityState !== 'visible') return;
+      const provider = new BrowserProvider(window.ethereum!);
+      provider.send('eth_accounts', []).then((accounts) => {
+        const accs = accounts as string[];
+        if (accs.length === 0) {
+          setAddress((prev) => {
+            if (prev !== null) localStorage.removeItem('wallet_address');
+            return null;
+          });
+        } else if (accs[0]) {
+          setAddress((prev) => {
+            if (prev !== accs[0]) localStorage.setItem('wallet_address', accs[0]!);
+            return accs[0]!;
+          });
+        }
+      }).catch(() => { /* swallow */ });
+    };
+
+    // Re-validate on tab focus
+    document.addEventListener('visibilitychange', revalidate);
+    // Also poll every 3s as a safety net (only runs the lightweight eth_accounts RPC)
+    const interval = window.setInterval(revalidate, 3000);
+
+    return () => {
+      document.removeEventListener('visibilitychange', revalidate);
+      window.clearInterval(interval);
+    };
   }, [isWalletAvailable]);
 
   const trackReferral = useCallback((wallet: string) => {
