@@ -16,6 +16,10 @@ async function handleSwap(sender, amount0In, amount1In, amount0Out, amount1Out, 
   const txHash = event.log.transactionHash;
   const blockNumber = event.log.blockNumber;
 
+  // URANO is token0, USDC is token1 in the pair.
+  // Buy (USDC→URANO): amount1In > 0 (USDC in), amount0Out > 0 (URANO out)
+  // Sell (URANO→USDC): amount0In > 0 (URANO in), amount1Out > 0 (USDC out)
+  const isBuy = amount0Out > 0n;
   const amountIn = amount0In > 0n ? amount0In.toString() : amount1In.toString();
   const amountOut = amount0Out > 0n ? amount0Out.toString() : amount1Out.toString();
 
@@ -27,10 +31,10 @@ async function handleSwap(sender, amount0In, amount1In, amount0Out, amount1Out, 
     const refCode = rows[0] ? rows[0].ref_code : null;
 
     await pool.query(
-      `INSERT INTO swaps (tx_hash, wallet, ref_code, amount_in, amount_out, block_number)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO swaps (tx_hash, wallet, ref_code, amount_in, amount_out, is_buy, block_number)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        ON CONFLICT (tx_hash) DO NOTHING`,
-      [txHash, wallet, refCode, amountIn, amountOut, blockNumber]
+      [txHash, wallet, refCode, amountIn, amountOut, isBuy, blockNumber]
     );
 
     const attribution = refCode ? `ref=${refCode}` : "unattributed";

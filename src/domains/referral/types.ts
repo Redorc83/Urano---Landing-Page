@@ -2,6 +2,7 @@ export type ReferralSwap = Readonly<{
   tx_hash: string;
   amount_in: string;
   amount_out: string;
+  is_buy: boolean;
   block_number: number;
   created_at: string;
 }>;

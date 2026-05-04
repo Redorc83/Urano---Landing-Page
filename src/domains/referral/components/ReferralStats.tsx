@@ -18,7 +18,8 @@ import ChevronRightRoundedIcon from "@mui/icons-material/ChevronRightRounded";
 import OpenInNewRoundedIcon from "@mui/icons-material/OpenInNewRounded";
 import ContentCopyRoundedIcon from "@mui/icons-material/ContentCopyRounded";
 import CheckRoundedIcon from "@mui/icons-material/CheckRounded";
-
+import VisibilityRoundedIcon from "@mui/icons-material/VisibilityRounded";
+import VisibilityOffRoundedIcon from "@mui/icons-material/VisibilityOffRounded";
 
 import AccountBalanceWalletRoundedIcon from "@mui/icons-material/AccountBalanceWalletRounded";
 import ShareRoundedIcon from "@mui/icons-material/ShareRounded";
@@ -44,12 +45,28 @@ function truncate(addr: string): string {
   return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
 }
 
+/** Format a human-readable number (already decimal-adjusted) for display. */
 function formatAmount(value: string | number, decimals = 4): string {
   const n = typeof value === "string" ? parseFloat(value) : value;
   if (!isFinite(n)) return "0";
   if (n === 0) return "0";
-  if (n > 1_000_000) return n.toLocaleString(undefined, { maximumFractionDigits: 0 });
+  if (Math.abs(n) > 1_000_000) return n.toLocaleString(undefined, { maximumFractionDigits: 0 });
   return n.toLocaleString(undefined, { maximumFractionDigits: decimals });
+}
+
+/** Convert a raw BigInt string (18 decimals) to a human-readable number. */
+function rawToUrano(raw: string): number {
+  // Use string-based division to avoid floating-point overflow with huge BigInt values
+  const s = raw.replace(/^0+/, "") || "0";
+  if (s === "0") return 0;
+  if (s.length <= 18) {
+    // Fractional URANO: "0." + leading zeros + digits
+    const padded = s.padStart(18, "0");
+    return parseFloat("0." + padded);
+  }
+  const intPart = s.slice(0, s.length - 18);
+  const fracPart = s.slice(s.length - 18);
+  return parseFloat(intPart + "." + fracPart);
 }
 
 function countDescendants(node: ReferralNode): number {
@@ -122,49 +139,58 @@ function SwapList({ swaps }: { swaps: ReferralSwap[] }) {
   }
   return (
     <Stack gap={0.5}>
-      {swaps.map((s) => (
-        <Stack
-          key={s.tx_hash}
-          direction="row"
-          alignItems="center"
-          gap={1.5}
-          sx={{
-            px: 1.25,
-            py: 0.75,
-            borderRadius: 1,
-            background: "rgba(255,255,255,0.03)",
-            border: "1px solid rgba(255,255,255,0.06)",
-          }}
-        >
-          <Typography sx={{ fontSize: 12, fontFamily: "monospace", color: "rgba(255,255,255,0.6)", minWidth: 120 }}>
-            {s.tx_hash.slice(0, 10)}…{s.tx_hash.slice(-6)}
-          </Typography>
-          <Typography sx={{ fontSize: 12.5, color: "#6DE7C2", fontWeight: 500 }}>
-            +{formatAmount(s.amount_out)} URANO
-          </Typography>
-          <Typography sx={{ fontSize: 11.5, color: "rgba(255,255,255,0.4)", ml: "auto" }}>
-            {new Date(s.created_at).toLocaleString()}
-          </Typography>
-          <Tooltip title="View on Arbiscan" placement="top">
-            <IconButton
-              size="small"
-              component="a"
-              href={`https://arbiscan.io/tx/${s.tx_hash}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              sx={{ color: "rgba(255,255,255,0.4)", "&:hover": { color: "#6DE7C2" } }}
-            >
-              <OpenInNewRoundedIcon sx={{ fontSize: 14 }} />
-            </IconButton>
-          </Tooltip>
-        </Stack>
-      ))}
+      {swaps.map((s) => {
+        // For buys, amount_out is the URANO amount; for sells, amount_in is the URANO amount
+        const uranoRaw = s.is_buy ? s.amount_out : s.amount_in;
+        const uranoAmount = rawToUrano(uranoRaw);
+        const sign = s.is_buy ? "+" : "-";
+        const color = s.is_buy ? "#6DE7C2" : "#FF6B6B";
+
+        return (
+          <Stack
+            key={s.tx_hash}
+            direction="row"
+            alignItems="center"
+            gap={1.5}
+            sx={{
+              px: 1.25,
+              py: 0.75,
+              borderRadius: 1,
+              background: "rgba(255,255,255,0.03)",
+              border: "1px solid rgba(255,255,255,0.06)",
+            }}
+          >
+            <Typography sx={{ fontSize: 12, fontFamily: "monospace", color: "rgba(255,255,255,0.6)", minWidth: 120 }}>
+              {s.tx_hash.slice(0, 10)}…{s.tx_hash.slice(-6)}
+            </Typography>
+            <Typography sx={{ fontSize: 12.5, color, fontWeight: 500 }}>
+              {sign}{formatAmount(uranoAmount)} URANO
+            </Typography>
+            <Typography sx={{ fontSize: 11.5, color: "rgba(255,255,255,0.4)", ml: "auto" }}>
+              {new Date(s.created_at).toLocaleString()}
+            </Typography>
+            <Tooltip title="View on Arbiscan" placement="top">
+              <IconButton
+                size="small"
+                component="a"
+                href={`https://arbiscan.io/tx/${s.tx_hash}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                sx={{ color: "rgba(255,255,255,0.4)", "&:hover": { color: "#6DE7C2" } }}
+              >
+                <OpenInNewRoundedIcon sx={{ fontSize: 14 }} />
+              </IconButton>
+            </Tooltip>
+          </Stack>
+        );
+      })}
     </Stack>
   );
 }
 
 function TreeNode({ node, isRoot = false }: { node: ReferralNode; isRoot?: boolean }) {
   const [open, setOpen] = useState(isRoot || node.depth <= 1);
+  const [showSwaps, setShowSwaps] = useState(false);
   const hasChildren = node.referrals.length > 0;
   const descendants = countDescendants(node);
   const downstreamBought = sumDescendantBought(node);
@@ -202,7 +228,7 @@ function TreeNode({ node, isRoot = false }: { node: ReferralNode; isRoot?: boole
       >
         <Stack direction={{ xs: "column", md: "row" }} alignItems={{ xs: "flex-start", md: "center" }} gap={1.5}>
           <Stack direction="row" alignItems="center" gap={0.5}>
-            {hasChildren ? (
+            {hasChildren && (
               <IconButton size="small" onClick={() => setOpen((v) => !v)} sx={{ color: "#6DE7C2" }}>
                 {open ? (
                   <ExpandMoreRoundedIcon sx={{ fontSize: 18 }} />
@@ -210,8 +236,6 @@ function TreeNode({ node, isRoot = false }: { node: ReferralNode; isRoot?: boole
                   <ChevronRightRoundedIcon sx={{ fontSize: 18 }} />
                 )}
               </IconButton>
-            ) : (
-              <Box sx={{ width: 28 }} />
             )}
             <Chip
               size="small"
@@ -269,10 +293,21 @@ function TreeNode({ node, isRoot = false }: { node: ReferralNode; isRoot?: boole
                 }}
               />
             )}
+            {node.swaps.length > 0 && (
+              <Tooltip title={showSwaps ? "Hide swaps" : "Show swaps"} placement="top">
+                <IconButton
+                  size="small"
+                  onClick={() => setShowSwaps((v) => !v)}
+                  sx={{ color: showSwaps ? "#6DE7C2" : "rgba(255,255,255,0.35)", "&:hover": { color: "#6DE7C2" } }}
+                >
+                  {showSwaps ? <VisibilityOffRoundedIcon sx={{ fontSize: 16 }} /> : <VisibilityRoundedIcon sx={{ fontSize: 16 }} />}
+                </IconButton>
+              </Tooltip>
+            )}
           </Stack>
         </Stack>
 
-        <Collapse in={open && node.swaps.length > 0} unmountOnExit>
+        <Collapse in={showSwaps && node.swaps.length > 0} unmountOnExit>
           <Box sx={{ mt: 1.25 }}>
             <SwapList swaps={node.swaps} />
           </Box>

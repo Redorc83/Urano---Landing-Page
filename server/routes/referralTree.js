@@ -7,7 +7,7 @@ const MAX_DEPTH = 6;
 
 async function getSwapsForWallet(wallet) {
   const { rows } = await pool.query(
-    `SELECT tx_hash, amount_in, amount_out, block_number, created_at
+    `SELECT tx_hash, amount_in, amount_out, is_buy, block_number, created_at
      FROM swaps
      WHERE LOWER(wallet) = $1
      ORDER BY block_number DESC`,
@@ -29,9 +29,21 @@ async function getDirectReferrals(wallet) {
 async function buildNode(wallet, depth) {
   const normalized = wallet.toLowerCase();
   const swaps = await getSwapsForWallet(normalized);
+  // For buys, amount_out is the URANO amount; for sells, amount_in is the URANO amount.
+  // Compute total in URANO units (divided by 10^18). Buys add, sells subtract.
+  const URANO_DECIMALS = 18n;
   const totalBought = swaps.reduce((acc, s) => {
-    const v = parseFloat(s.amount_out);
-    return acc + (isNaN(v) ? 0 : v);
+    const isBuy = s.is_buy;
+    const uranoRaw = isBuy ? s.amount_out : s.amount_in;
+    try {
+      const raw = BigInt(uranoRaw);
+      const whole = Number(raw / (10n ** URANO_DECIMALS));
+      const frac = Number(raw % (10n ** URANO_DECIMALS)) / 1e18;
+      const urano = whole + frac;
+      return isBuy ? acc + urano : acc - urano;
+    } catch {
+      return acc;
+    }
   }, 0);
 
   const node = {
