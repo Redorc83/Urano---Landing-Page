@@ -15,6 +15,7 @@ import {
 import { formatUnits, parseUnits } from "viem";
 import { env } from "@/env";
 import { client, chain } from "@/lib/thirdweb";
+import { wallets } from "@/lib/wallets";
 import {
   ETH_DECIMALS,
   ETH_GAS_BUFFER_WEI,
@@ -64,6 +65,7 @@ export default function SwapWidget() {
     void connect({
       client,
       chain,
+      wallets,
       accountAbstraction: {
         chain,
         sponsorGas: true,

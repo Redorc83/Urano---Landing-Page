@@ -1,0 +1,18 @@
+# Skainet Memory System Configuration
+
+scoring_weights:
+  domain_match: 0.4
+  recency: 0.25
+  confidence: 0.2
+  link_density: 0.15
+
+recency_decay_days: 30
+
+# Fragments below this confidence get pruned during compression
+min_confidence: 0.3
+
+# Maximum fragments to return in a context packet
+max_context_fragments: 20
+
+# Token budget for context injection
+default_token_budget: 8000
